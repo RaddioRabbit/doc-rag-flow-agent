@@ -1,0 +1,35 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e3]:
+    - generic [ref=e4]:
+      - img [ref=e6]
+      - heading "文档轻松查" [level=1] [ref=e9]
+      - paragraph [ref=e10]: 登录以继续
+    - generic [ref=e11]:
+      - generic [ref=e13]:
+        - button "密码登录" [ref=e14]: 密码登录
+        - button "Magic Link" [ref=e16]
+      - generic [ref=e17]:
+        - generic [ref=e18]:
+          - generic [ref=e19]:
+            - generic [ref=e20]: 邮箱
+            - generic [ref=e21]:
+              - img [ref=e22]
+              - textbox "your@email.com" [ref=e25]
+          - generic [ref=e26]:
+            - generic [ref=e27]: 密码
+            - generic [ref=e28]:
+              - img [ref=e29]
+              - textbox "输入密码" [ref=e32]
+              - button [ref=e33]:
+                - img [ref=e34]
+          - link "忘记密码？" [ref=e38] [cursor=pointer]:
+            - /url: /reset-password
+          - button "登录" [ref=e39]:
+            - text: 登录
+            - img
+        - generic [ref=e40]:
+          - text: 还没有账号？
+          - link "立即注册" [ref=e41] [cursor=pointer]:
+            - /url: /register
+  - button "Open Next.js Dev Tools" [ref=e47] [cursor=pointer]:
+    - img [ref=e48]

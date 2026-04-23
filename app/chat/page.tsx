@@ -49,6 +49,8 @@ interface ChatMessage {
   isStreaming?: boolean
 }
 
+type FetchError = Error & { status?: number }
+
 // ------------------------------------------------------------------
 // Components
 // ------------------------------------------------------------------
@@ -285,9 +287,34 @@ async function fetchJsonNoStore<T>(
     cache: "no-store",
   })
   if (!res.ok) {
-    throw new Error(`请求失败: ${res.status}`)
+    const error = new Error(`请求失败: ${res.status}`) as FetchError
+    error.status = res.status
+    throw error
   }
   return res.json() as Promise<T>
+}
+
+function getFetchStatus(error: unknown) {
+  if (!error || typeof error !== "object") return null
+  const status = (error as FetchError).status
+  return typeof status === "number" ? status : null
+}
+
+function getDocumentAccessErrorMessage(status: number | null) {
+  if (status === 404) {
+    return "当前文档不存在，可能已被删除。请返回文档库重新选择。"
+  }
+  if (status === 403) {
+    return "你无权访问当前文档，请返回文档库重新选择。"
+  }
+  return "加载文档会话失败，请稍后重试。"
+}
+
+function getSessionLoadErrorMessage(status: number | null) {
+  if (status === 403) {
+    return "你无权访问当前文档，请返回文档库重新选择。"
+  }
+  return "加载文档会话失败，请稍后重试。"
 }
 
 // ------------------------------------------------------------------
@@ -368,7 +395,13 @@ function ChatPageInner() {
           )
         }
       } catch (err: any) {
-        if (!cancelled) setError(err?.message || "创建默认会话失败")
+        if (cancelled) return
+        const status = getFetchStatus(err)
+        setError(
+          status === 403
+            ? getDocumentAccessErrorMessage(status)
+            : err?.message || getSessionLoadErrorMessage(status)
+        )
       } finally {
         creatingRef.current = false
       }
@@ -389,19 +422,37 @@ function ChatPageInner() {
     const load = async () => {
       setSessionsLoading(true)
       try {
-        const [docData, sessionsData] = await Promise.all([
-          fetchJsonNoStore<{ fileName?: string }>(
-            `/api/documents/${documentId}/status`
-          ),
-          fetchJsonNoStore<{ data?: Session[] }>(
-            `/api/documents/${documentId}/sessions`
-          ),
-        ])
+        const docData = await fetchJsonNoStore<{ fileName?: string }>(
+          `/api/documents/${documentId}/status`
+        )
         if (cancelled) return
+
         setDocumentName(docData.fileName || "")
-        setSessions(sessionsData.data || [])
+
+        try {
+          const sessionsData = await fetchJsonNoStore<{ data?: Session[] }>(
+            `/api/documents/${documentId}/sessions`
+          )
+          if (cancelled) return
+          setSessions(sessionsData.data || [])
+          setError(null)
+        } catch (err: any) {
+          if (cancelled) return
+          const status = getFetchStatus(err)
+          setSessions([])
+          setError(getSessionLoadErrorMessage(status))
+        }
       } catch (err: any) {
+        if (cancelled) return
+        const status = getFetchStatus(err)
+        if (status === 404 || status === 403) {
+          setDocumentName("")
+          setSessions([])
+          setError(getDocumentAccessErrorMessage(status))
+          return
+        }
         console.error("[chat] load sidebar error:", err)
+        setError(err?.message || "加载文档会话失败，请稍后重试。")
       } finally {
         if (!cancelled) setSessionsLoading(false)
       }

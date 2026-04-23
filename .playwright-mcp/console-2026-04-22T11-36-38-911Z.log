@@ -1,0 +1,21 @@
+[    1060ms] [INFO] %cDownload the React DevTools for a better development experience: https://reactjs.org/link/react-devtools font-weight:bold @ http://127.0.0.1:8081/node_modules/.vite/deps/chunk-R6S4VRB5.js?v=0c85e18e:21550
+[    1223ms] [WARNING] ⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition. @ http://127.0.0.1:8081/node_modules/.vite/deps/react-router-dom.js?v=0c85e18e:4392
+[    1223ms] [WARNING] ⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath. @ http://127.0.0.1:8081/node_modules/.vite/deps/react-router-dom.js?v=0c85e18e:4392
+[   15587ms] [LOG] Cleaned up expired Supabase snapshot and assets for task task-9d5826d1-79c0-44f8-853f-c7ccb2c9d1e4. @ http://127.0.0.1:8081/src/lib/task-store.ts:3401
+[   17258ms] [LOG] Cleaned up expired Supabase snapshot and assets for task task-2e4cb2ac-c094-4558-8379-ec1eab86247e. @ http://127.0.0.1:8081/src/lib/task-store.ts:3401
+[   19233ms] [LOG] Cleaned up expired Supabase snapshot and assets for task task-99b8e290-f270-48a4-9c2a-6dc7b6092a2b. @ http://127.0.0.1:8081/src/lib/task-store.ts:3401
+[   20914ms] [LOG] Cleaned up expired Supabase snapshot and assets for task task-0b720579-e539-4fe3-9e58-c66016e275f1. @ http://127.0.0.1:8081/src/lib/task-store.ts:3401
+[   23253ms] [LOG] Cleaned up expired Supabase snapshot and assets for task task-e0b166ac-4653-4e70-a784-9bd3577a04cb. @ http://127.0.0.1:8081/src/lib/task-store.ts:3401
+[  196450ms] [LOG] [vite] server connection lost. Polling for restart... @ http://127.0.0.1:8081/@vite/client:559
+[  196544ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  197549ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  198552ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  199554ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  200559ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  201566ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  202575ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  203579ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  204590ms] [ERROR] Failed to load resource: net::ERR_CONNECTION_REFUSED @ http://127.0.0.1:8081/:0
+[  206626ms] [INFO] %cDownload the React DevTools for a better development experience: https://reactjs.org/link/react-devtools font-weight:bold @ http://127.0.0.1:8081/node_modules/.vite/deps/chunk-R6S4VRB5.js?v=0c85e18e:21550
+[  206738ms] [WARNING] ⚠️ React Router Future Flag Warning: React Router will begin wrapping state updates in `React.startTransition` in v7. You can use the `v7_startTransition` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_starttransition. @ http://127.0.0.1:8081/node_modules/.vite/deps/react-router-dom.js?v=0c85e18e:4392
+[  206738ms] [WARNING] ⚠️ React Router Future Flag Warning: Relative route resolution within Splat routes is changing in v7. You can use the `v7_relativeSplatPath` future flag to opt-in early. For more information, see https://reactrouter.com/v6/upgrading/future#v7_relativesplatpath. @ http://127.0.0.1:8081/node_modules/.vite/deps/react-router-dom.js?v=0c85e18e:4392

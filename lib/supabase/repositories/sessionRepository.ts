@@ -3,6 +3,7 @@ import { supabaseServer, isSupabaseEnabled, withRepoRetry } from "../server"
 export interface DbChatSession {
   id: string
   document_id: string
+  user_id: string | null
   title: string | null
   created_at: string
   updated_at: string
@@ -69,13 +70,15 @@ function getNextSessionTitle(sessions: DbChatSession[]): string {
 
 export async function createSession(
   documentId: string,
-  title?: string
+  title?: string,
+  userId?: string
 ): Promise<DbChatSession> {
   if (!isSupabaseEnabled()) {
     const now = new Date().toISOString()
     return {
       id: `fallback-${Date.now()}`,
       document_id: documentId,
+      user_id: userId || null,
       title: title || "对话1",
       created_at: now,
       updated_at: now,
@@ -120,6 +123,7 @@ export async function createSession(
       .from("chat_sessions")
       .insert({
         document_id: documentId,
+        user_id: userId || null,
         title: generatedTitle,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),

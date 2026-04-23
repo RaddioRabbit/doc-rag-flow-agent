@@ -15,7 +15,10 @@ function SheetTrigger({ ...props }: SheetPrimitive.Trigger.Props) {
   return <SheetPrimitive.Trigger data-slot="sheet-trigger" {...props} />
 }
 
-function SheetClose({ ...props }: SheetPrimitive.Close.Props) {
+function SheetClose({
+  asChild,
+  ...props
+}: SheetPrimitive.Close.Props & { asChild?: boolean }) {
   return <SheetPrimitive.Close data-slot="sheet-close" {...props} />
 }
 

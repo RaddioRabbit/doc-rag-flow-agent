@@ -1,0 +1,17 @@
+[     872ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[    3394ms] [LOG] [Fast Refresh] done in 2624ms @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[    3531ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[    3879ms] [LOG] [Fast Refresh] done in 450ms @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[    4442ms] [VERBOSE] [DOM] Input elements should have autocomplete attributes (suggested: "current-password"): (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:3009/login?redirect=%2Fupload:0
+[    5275ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[    5810ms] [LOG] [HMR] connected @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[    7665ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[   15758ms] [LOG] [Fast Refresh] done in 7720ms @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  175168ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  177305ms] [LOG] [Fast Refresh] done in 2837ms @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  627402ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  627735ms] [LOG] [Fast Refresh] done in 441ms @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  629439ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  629496ms] [LOG] [Fast Refresh] done in 162ms @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  648595ms] [LOG] [Fast Refresh] rebuilding @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297
+[  648885ms] [LOG] [Fast Refresh] done in 408ms @ http://127.0.0.1:3009/_next/static/chunks/node_modules_next_dist_f3530cac._.js:2297

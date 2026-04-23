@@ -1,3 +1,5 @@
+import { NextRequest, NextResponse } from "next/server"
+import { getUser } from "@/lib/auth/server"
 import { env } from "@/lib/env"
 import { embedTexts } from "@/lib/api/embedding"
 import {
@@ -161,6 +163,14 @@ export interface ChatRequest {
 
 export async function POST(req: Request) {
   try {
+    const user = await getUser()
+    if (!user) {
+      return new Response(
+        JSON.stringify({ success: false, error: "Unauthorized" }),
+        { status: 401, headers: { "Content-Type": "application/json" } }
+      )
+    }
+
     const body = (await req.json()) as ChatRequest
     const { documentId, sessionId, messages } = body
 

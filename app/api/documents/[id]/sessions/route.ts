@@ -4,15 +4,39 @@ import {
   listSessionsByDocumentId,
   createSession,
 } from "@/lib/supabase/repositories/sessionRepository"
+import { getUser, unauthorizedResponse } from "@/lib/auth/server"
+import { getDocumentById } from "@/lib/supabase/repositories/documentRepository"
 
 const NO_STORE_HEADERS = { "Cache-Control": "no-store, max-age=0" }
+
+async function verifyDocumentAccess(documentId: string, userId: string) {
+  const doc = await loadDocumentFromDb(documentId)
+  if (!doc) {
+    return { ok: false, status: 404, error: "Document not found" } as const
+  }
+
+  const dbDoc = await getDocumentById(documentId)
+  if (dbDoc && dbDoc.user_id && dbDoc.user_id !== userId) {
+    return { ok: false, status: 403, error: "Forbidden" } as const
+  }
+
+  return { ok: true, doc } as const
+}
 
 export async function GET(
   _req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await getUser()
+    if (!user) return unauthorizedResponse()
+
     const { id } = await params
+    const access = await verifyDocumentAccess(id, user.id)
+    if (!access.ok) {
+      return NextResponse.json({ success: false, error: access.error }, { status: access.status })
+    }
+
     const sessions = await listSessionsByDocumentId(id)
     return NextResponse.json(
       {
@@ -40,13 +64,13 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const user = await getUser()
+    if (!user) return unauthorizedResponse()
+
     const { id } = await params
-    const doc = await loadDocumentFromDb(id)
-    if (!doc) {
-      return NextResponse.json(
-        { success: false, error: "Document not found" },
-        { status: 404 }
-      )
+    const access = await verifyDocumentAccess(id, user.id)
+    if (!access.ok) {
+      return NextResponse.json({ success: false, error: access.error }, { status: access.status })
     }
 
     const session = await createSession(id)

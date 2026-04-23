@@ -2,6 +2,7 @@ import { supabaseServer, isSupabaseEnabled, withRepoRetry } from "../server"
 
 export interface DbDocument {
   id: string
+  user_id: string | null
   filename: string
   file_type: string
   status: string
@@ -17,7 +18,7 @@ export interface DbDocument {
   is_deleted: boolean
 }
 
-export async function listDocuments(options?: { page?: number; limit?: number; sort?: string; order?: "asc" | "desc" }) {
+export async function listDocuments(options?: { page?: number; limit?: number; sort?: string; order?: "asc" | "desc"; userId?: string }) {
   if (!isSupabaseEnabled()) {
     return { data: [], pagination: { page: 1, limit: 20, total: 0 } }
   }
@@ -25,15 +26,22 @@ export async function listDocuments(options?: { page?: number; limit?: number; s
   const limit = options?.limit ?? 20
   const sort = options?.sort ?? "updated_at"
   const order = options?.order ?? "desc"
+  const userId = options?.userId
 
   const from = (page - 1) * limit
   const to = from + limit - 1
 
+  let query = supabaseServer!
+    .from("documents")
+    .select("*", { count: "exact" })
+    .eq("is_deleted", false)
+
+  if (userId) {
+    query = query.eq("user_id", userId)
+  }
+
   const { data, error, count } = await withRepoRetry(() =>
-    supabaseServer!
-      .from("documents")
-      .select("*", { count: "exact" })
-      .eq("is_deleted", false)
+    query
       .order(sort, { ascending: order === "asc" })
       .range(from, to)
   )
@@ -68,6 +76,7 @@ export async function getDocumentById(id: string): Promise<DbDocument | null> {
 
 export async function createDocument(doc: {
   id: string
+  user_id?: string
   filename: string
   file_type: string
   status?: string
@@ -77,6 +86,7 @@ export async function createDocument(doc: {
   const { error } = await withRepoRetry(() =>
     supabaseServer!.from("documents").insert({
       id: doc.id,
+      user_id: doc.user_id || null,
       filename: doc.filename,
       file_type: doc.file_type,
       status: doc.status || "uploaded",

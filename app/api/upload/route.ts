@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { v4 as uuidv4 } from "uuid"
 import { createDocument, getOriginalFilePublicUrl } from "@/lib/api/documents"
 import { uploadFile, getOriginalFilePath } from "@/lib/supabase/storage"
+import { getUser, unauthorizedResponse } from "@/lib/auth/server"
 import path from "path"
 
 const ALLOWED_EXTENSIONS = [".pdf", ".doc", ".docx", ".md", ".txt"]
@@ -33,6 +34,9 @@ function inferFileType(fileName: string): "pdf" | "doc" | "docx" | "md" | "txt" 
 
 export async function POST(req: NextRequest) {
   try {
+    const user = await getUser()
+    if (!user) return unauthorizedResponse()
+
     const formData = await req.formData()
     const file = formData.get("file")
 
@@ -60,7 +64,7 @@ export async function POST(req: NextRequest) {
     const buffer = Buffer.from(await file.arrayBuffer())
     await uploadFile(storagePath, buffer, file.type || undefined)
 
-    createDocument(documentId, fileName, fileType, storagePath)
+    await createDocument(documentId, fileName, fileType, storagePath, user.id)
 
     const downloadUrl = getOriginalFilePublicUrl(documentId, fileName)
 

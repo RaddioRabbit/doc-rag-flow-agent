@@ -2,6 +2,7 @@ import { pgTable, uuid, text, timestamp, integer, boolean, jsonb } from "drizzle
 
 export const documents = pgTable("documents", {
   id: uuid("id").primaryKey().defaultRandom(),
+  userId: text("user_id"),
   filename: text("filename").notNull(),
   fileType: text("file_type").notNull(),
   status: text("status").notNull().default("parsing"),
@@ -22,6 +23,7 @@ export const chatSessions = pgTable("chat_sessions", {
   documentId: uuid("document_id")
     .notNull()
     .references(() => documents.id, { onDelete: "cascade" }),
+  userId: text("user_id"),
   title: text("title"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

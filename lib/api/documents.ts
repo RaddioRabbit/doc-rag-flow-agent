@@ -42,12 +42,13 @@ function dbToRecord(doc: {
   }
 }
 
-export function createDocument(
+export async function createDocument(
   id: string,
   fileName: string,
   fileType: DocumentRecord["fileType"],
-  storagePath?: string
-): DocumentRecord {
+  storagePath?: string,
+  userId?: string
+): Promise<DocumentRecord> {
   const doc: DocumentRecord = {
     id,
     fileName,
@@ -59,10 +60,19 @@ export function createDocument(
   }
   documents.set(id, doc)
 
-  // Async write to Supabase (fire-and-forget, log on error)
-  createDocumentInDb({ id, filename: fileName, file_type: fileType, status: "uploaded", storage_path: storagePath }).catch((err) => {
-    console.error("[documents] failed to persist create to Supabase:", err)
-  })
+  try {
+    await createDocumentInDb({
+      id,
+      user_id: userId,
+      filename: fileName,
+      file_type: fileType,
+      status: "uploaded",
+      storage_path: storagePath,
+    })
+  } catch (err) {
+    documents.delete(id)
+    throw err
+  }
 
   return doc
 }
