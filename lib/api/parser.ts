@@ -23,7 +23,7 @@ import { chunkMarkdown } from "./chunker"
 import { embedTexts } from "./embedding"
 import { upsertVectors, deleteVectorsByDocumentId } from "./pinecone"
 import { describeTableImage } from "./vision"
-import type { Chunk } from "./types"
+import type { Chunk, DocumentStatus } from "./types"
 import {
   injectResolvedTableImageReferences,
   type ResolvedTableImage,
@@ -42,6 +42,9 @@ import {
   getParsedImagePath,
   getStoragePath,
 } from "@/lib/supabase/storage"
+import { env } from "@/lib/env"
+import { MarkdownLoader, MineruPdfLoader } from "@/lib/langchain/loaders"
+import { runIngestPipeline } from "@/lib/langchain/pipelines/ingest"
 
 // In-memory polling guard to avoid duplicate polls per document
 const pollingDocuments = new Set<string>()
@@ -232,11 +235,42 @@ export async function parseDocument(
         throw new Error("Original file not found in storage")
       }
 
+      // Reuse existing batch if one exists and is not terminal
+      let batchId: string | undefined = doc.mineruTaskId ?? undefined
+      if (batchId) {
+        try {
+          const existingStatus = await getMinerUBatchStatus(batchId)
+          if (existingStatus.code === 0) {
+            const existingResult = pickBatchResult(
+              existingStatus.data?.extract_result,
+              documentId
+            )
+            const existingState = existingResult?.state
+            if (
+              existingState !== "done" &&
+              existingState !== "failed"
+            ) {
+              if (!pollingDocuments.has(documentId)) {
+                pollingDocuments.add(documentId)
+                pollMinerU(documentId, batchId).catch(console.error)
+              }
+              return {
+                success: true,
+                taskId: batchId,
+                status: mapMinerUStateToStatus(existingState),
+              }
+            }
+          }
+        } catch {
+          // If status check fails, fall through to create a new batch
+        }
+      }
+
       // Download original file from Supabase to buffer, then upload to MinerU
       const fileBuffer = await downloadFile(storagePath)
 
       const uploadRes = await createMinerUBatchUpload(doc.fileName, documentId)
-      const batchId = uploadRes.data?.batch_id
+      batchId = uploadRes.data?.batch_id
       const uploadUrl = uploadRes.data?.file_urls?.[0]
 
       if (uploadRes.code !== 0 || !batchId || !uploadUrl) {
@@ -313,12 +347,31 @@ export async function parseDocument(
   return { success: true, status: "parsing" }
 }
 
+function getPollIntervalMs(attempt: number): number {
+  if (attempt < 30) return env.MINERU_POLL_INTERVAL_MS
+  if (attempt < 100) return 10000
+  return 30000
+}
+
+function mapMinerUStateToStatus(
+  state: string | undefined
+): DocumentStatus {
+  switch (state) {
+    case "failed":
+      return "failed"
+    case "done":
+      return "ready"
+    default:
+      return "parsing"
+  }
+}
+
 async function pollMinerU(documentId: string, batchId: string) {
-  const maxAttempts = 200
-  const intervalMs = 3000
+  const maxAttempts = env.MINERU_MAX_POLL_ATTEMPTS
 
   try {
     for (let i = 0; i < maxAttempts; i++) {
+      const intervalMs = getPollIntervalMs(i)
       await sleep(intervalMs)
 
       try {
@@ -332,6 +385,16 @@ async function pollMinerU(documentId: string, batchId: string) {
 
         const result = pickBatchResult(status.data?.extract_result, documentId)
         const state = result?.state
+
+        if (state && state !== "done" && state !== "failed") {
+          const mappedStatus = mapMinerUStateToStatus(state)
+          if (mappedStatus !== "failed") {
+            updateDocumentStatus(documentId, mappedStatus, {
+              errorMessage: `MinerU state: ${state} (attempt ${i + 1}/${maxAttempts})`,
+            })
+          }
+        }
+
         if (state === "done") {
           const zipUrl = result?.full_zip_url
           if (!zipUrl) {
@@ -345,6 +408,7 @@ async function pollMinerU(documentId: string, batchId: string) {
             await downloadAndProcessZip(documentId, zipUrl)
             updateDocumentStatus(documentId, "ready", {
               parsedPath: getStoragePath(documentId, "parsed"),
+              errorMessage: undefined,
             })
             return
           } catch (err: unknown) {
@@ -383,6 +447,11 @@ function pickBatchResult(
 ) {
   if (!result) return undefined
   if (!Array.isArray(result)) return result
+  if (result.length === 0) {
+    throw new Error(
+      `MinerU batch result is an empty array for document ${documentId}`
+    )
+  }
 
   const doc = getDoc(documentId)
   return (
@@ -669,6 +738,51 @@ export async function saveMarkdownAndEmbed(
     )
   } catch (err) {
     console.error("[saveMarkdownAndEmbed] failed to upload full.md:", err)
+  }
+
+  if (env.USE_LANGCHAIN_INGEST) {
+    const docFileType = getDoc(documentId)?.fileType
+    const loader =
+      docFileType === "pdf"
+        ? new MineruPdfLoader({
+            documentId,
+            markdown: markdownWithImages,
+            imageUrlMapper: (rel) => getPublicImageUrl(documentId, rel),
+          })
+        : new MarkdownLoader({
+            documentId,
+            markdown: markdownWithImages,
+          })
+
+    const describeImage =
+      tableImageUrls.length > 0
+        ? async (url: string): Promise<string | null> => {
+            try {
+              const localPath = getLocalImagePathFromPublicUrl(documentId, url)
+              const { base64, mimeType } = await readImageAsBase64(localPath)
+              return await describeTableImage(base64, mimeType)
+            } catch (err) {
+              console.error(
+                `[saveMarkdownAndEmbed] vision read error for ${url}:`,
+                err
+              )
+              return null
+            }
+          }
+        : undefined
+
+    const result = await runIngestPipeline({
+      documentId,
+      loader,
+      sourceMarkdown: markdownWithImages,
+      tableImageUrls,
+      describeImage,
+    })
+    console.info(
+      `[saveMarkdownAndEmbed] LangChain ingest complete for ${documentId}:`,
+      result
+    )
+    return
   }
 
   const chunks = chunkMarkdown(markdownWithImages, (rel) =>

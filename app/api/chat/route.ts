@@ -16,6 +16,11 @@ import {
   deduplicateChunks,
 } from "@/lib/reranking"
 import {
+  runChatGraph,
+  type ChatGraphStateType,
+  type QueryIntent,
+} from "@/lib/langchain/graphs/chat_graph"
+import {
   buildDocumentReferenceTokens,
   DOCUMENT_REFERENCE_PATTERN,
   getDocumentReferenceBase,
@@ -46,6 +51,45 @@ import { escapeRegExp } from "@/lib/utils"
 interface InlineReplacement {
   searchText: string
   replacement: string
+}
+
+// Slice of the chat-graph state that the route still needs after retrieval +
+// context assembly hands off to the LLM stream + image-reference resolver.
+type AssembledChatState = Pick<
+  ChatGraphStateType,
+  | "finalChunks"
+  | "contextText"
+  | "imagesText"
+  | "imageCandidates"
+  | "imageInfoMap"
+  | "candidateImageSet"
+  | "candidateLabelMap"
+  | "localImageCatalog"
+>
+
+function logShadowDiff(
+  legacy: AssembledChatState,
+  graph: AssembledChatState,
+  meta: { documentId: string; intent: QueryIntent }
+): void {
+  const top = (state: AssembledChatState, n = 15): number[] =>
+    state.finalChunks.slice(0, n).map((c) => c.metadata.chunkIndex)
+  const legacyTop = top(legacy)
+  const graphTop = top(graph)
+  const graphSet = new Set(graphTop)
+  const overlap =
+    legacyTop.length === 0
+      ? 1
+      : legacyTop.filter((i) => graphSet.has(i)).length / legacyTop.length
+  console.log("[shadow]", {
+    documentId: meta.documentId,
+    intent: meta.intent,
+    overlapPct: Math.round(overlap * 100),
+    legacyTop,
+    graphTop,
+    legacyCtxLen: legacy.contextText.length,
+    graphCtxLen: graph.contextText.length,
+  })
 }
 
 function applyInlineReplacements(
@@ -227,179 +271,222 @@ export async function POST(req: Request) {
     }
 
     // Broad recall is required for appendix/table list queries; otherwise we
-    // miss late-document chunks and the model falls back to generic正文原则.
+    // miss late-document chunks and the model falls back to generic 正文原则.
     const isEnumerationQuery = shouldUseBroadRecall(question)
+    const intent: QueryIntent = isEnumerationQuery ? "enumeration" : "normal"
 
-    // 1. Embed question
-    const [questionEmbedding] = await embedTexts([question])
+    // Sprint 3: retrieval + context assembly is now a LangGraph state machine.
+    // The legacy inline pipeline below is preserved as `runLegacyAssembly` so
+    // that USE_LANGCHAIN_PIPELINE=false runs both side by side and logs a diff
+    // (shadow mode), while =true switches the route to the graph output.
+    const runLegacyAssembly = async (): Promise<AssembledChatState> => {
+      // 1. Embed question
+      const [questionEmbedding] = await embedTexts([question])
 
-    // 2. Query Pinecone
-    // Enumeration queries need broader recall, but 200 matches plus graph
-    // expansion made the request slow and let early unrelated chunks crowd out
-    // later appendix/table sections before reranking.
-    const TOP_K = isEnumerationQuery ? 80 : 30
-    const { matches } = await queryVectors(questionEmbedding, TOP_K, {
-      documentId,
-    })
-
-    // 3. Expand context with neighboring chunks for better continuity
-    const relatedIndices = new Set<number>()
-    const matchIds = new Set<string>()
-    const neighborWindow = isEnumerationQuery ? 3 : 2
-    for (const match of matches) {
-      matchIds.add(match.id)
-      if (match.metadata?.chunkIndex !== undefined) {
-        relatedIndices.add(match.metadata.chunkIndex)
-        // Include neighbors on each side to cover fragmented sections
-        for (let offset = 1; offset <= neighborWindow; offset++) {
-          if (match.metadata.chunkIndex - offset >= 0) {
-            relatedIndices.add(match.metadata.chunkIndex - offset)
-          }
-          relatedIndices.add(match.metadata.chunkIndex + offset)
-        }
-      }
-    }
-
-    const extraIds = Array.from(relatedIndices)
-      .map((idx) => `${documentId}_${idx}`)
-      .filter((id) => !matchIds.has(id))
-
-    let extraMetadata: PineconeMetadata[] = []
-    if (extraIds.length > 0) {
-      try {
-        extraMetadata = await fetchVectorsByIds(extraIds)
-      } catch (err) {
-        console.error("[chat] failed to fetch neighbor chunks:", err)
-      }
-    }
-
-    // Keep original high-similarity matches ahead of neighbor expansions.
-    // Sorting by chunkIndex here caused front-of-document sections to crowd out
-    // relevant later appendix/table chunks before reranking.
-    const prioritizedMatches = [
-      ...matches.map((m) => ({ ...m, isOriginalMatch: true })),
-      ...extraMetadata.map((m) => ({
-        id: `${m.documentId}_${m.chunkIndex}`,
-        metadata: m,
-        score: 0,
-        isOriginalMatch: false,
-      })),
-    ]
-
-    // Deduplicate by id and limit total context chunks
-    const MAX_CONTEXT_CHUNKS = isEnumerationQuery ? 140 : 50
-    const MAX_NEIGHBOR_CHUNKS = isEnumerationQuery ? 60 : 20
-    const seenIds = new Set<string>()
-    const initialChunks: {
-      id: string
-      score: number
-      metadata: PineconeMetadata
-    }[] = []
-    let neighborCount = 0
-    for (const match of prioritizedMatches) {
-      if (!match.metadata) continue
-      if (seenIds.has(match.id)) continue
-      if (!match.isOriginalMatch) {
-        if (neighborCount >= MAX_NEIGHBOR_CHUNKS) continue
-        neighborCount += 1
-      }
-      seenIds.add(match.id)
-      initialChunks.push({
-        id: match.id,
-        score: match.score ?? 0,
-        metadata: match.metadata,
+      // 2. Query Pinecone
+      // Enumeration queries need broader recall, but 200 matches plus graph
+      // expansion made the request slow and let early unrelated chunks crowd out
+      // later appendix/table sections before reranking.
+      const TOP_K = isEnumerationQuery ? 80 : 30
+      const { matches } = await queryVectors(questionEmbedding, TOP_K, {
+        documentId,
       })
-      if (initialChunks.length >= MAX_CONTEXT_CHUNKS) break
-    }
 
-    // 4. Graph-enhanced reranking
-    const rerankedChunks = await rerankChunks(initialChunks, {
-      query: question,
-      documentId,
-      queryEmbedding: questionEmbedding,
-      maxChunks: isEnumerationQuery ? 60 : 30,
-      isEnumerationQuery,
-      skipGraphAugmentation: isEnumerationQuery,
-    })
-
-    // 5. For enumeration queries, fill gaps to recover missing list items
-    let finalChunks = rerankedChunks
-    if (isEnumerationQuery) {
-      finalChunks = await fillGapsForListQuery(rerankedChunks, documentId, 15)
-      finalChunks = deduplicateChunks(finalChunks)
-    }
-
-    // 6. Build enhanced context text
-    const { contextText } = await enhanceContextWithGraph(finalChunks, {
-      query: question,
-      documentId,
-      queryEmbedding: questionEmbedding,
-      expandNeighbors: isEnumerationQuery,
-      maxChunks: isEnumerationQuery ? 60 : 30,
-      maxContextTokens: isEnumerationQuery ? 9000 : 6000,
-      skipRelatedEntities: isEnumerationQuery,
-    })
-
-    // Collect image candidates from finalChunks. For each URL we accumulate
-    // ALL known captions and headings — using a Set avoids the previous bug
-    // where a later chunk carrying `undefined` caption overwrote a valid one
-    // and starved the downstream reference-matching logic.
-    const imageInfoMap = new Map<
-      string,
-      {
-        score: number
-        captions: Set<string>
-        headings: Set<string>
-        isOriginalMatch: boolean
+      // 3. Expand context with neighboring chunks for better continuity
+      const relatedIndices = new Set<number>()
+      const matchIds = new Set<string>()
+      const neighborWindow = isEnumerationQuery ? 3 : 2
+      for (const match of matches) {
+        matchIds.add(match.id)
+        if (match.metadata?.chunkIndex !== undefined) {
+          relatedIndices.add(match.metadata.chunkIndex)
+          // Include neighbors on each side to cover fragmented sections
+          for (let offset = 1; offset <= neighborWindow; offset++) {
+            if (match.metadata.chunkIndex - offset >= 0) {
+              relatedIndices.add(match.metadata.chunkIndex - offset)
+            }
+            relatedIndices.add(match.metadata.chunkIndex + offset)
+          }
+        }
       }
-    >()
-    const originalMatchIds = new Set(matches.map((m) => m.id))
-    for (const chunk of finalChunks) {
-      if (!chunk.metadata?.imageUrls) continue
-      const urls = chunk.metadata.imageUrls
-      const captions = chunk.metadata.imageCaptions || []
-      const headings = chunk.metadata.headings || []
-      const chunkIsOriginal = originalMatchIds.has(chunk.id)
-      for (let i = 0; i < urls.length; i++) {
-        const url = urls[i]
-        if (!url) continue
-        const entry = imageInfoMap.get(url) ?? {
+
+      const extraIds = Array.from(relatedIndices)
+        .map((idx) => `${documentId}_${idx}`)
+        .filter((id) => !matchIds.has(id))
+
+      let extraMetadata: PineconeMetadata[] = []
+      if (extraIds.length > 0) {
+        try {
+          extraMetadata = await fetchVectorsByIds(extraIds)
+        } catch (err) {
+          console.error("[chat] failed to fetch neighbor chunks:", err)
+        }
+      }
+
+      // Keep original high-similarity matches ahead of neighbor expansions.
+      // Sorting by chunkIndex here caused front-of-document sections to crowd out
+      // relevant later appendix/table chunks before reranking.
+      const prioritizedMatches = [
+        ...matches.map((m) => ({ ...m, isOriginalMatch: true })),
+        ...extraMetadata.map((m) => ({
+          id: `${m.documentId}_${m.chunkIndex}`,
+          metadata: m,
           score: 0,
-          captions: new Set<string>(),
-          headings: new Set<string>(),
           isOriginalMatch: false,
+        })),
+      ]
+
+      // Deduplicate by id and limit total context chunks
+      const MAX_CONTEXT_CHUNKS = isEnumerationQuery ? 140 : 50
+      const MAX_NEIGHBOR_CHUNKS = isEnumerationQuery ? 60 : 20
+      const seenIds = new Set<string>()
+      const initialChunks: {
+        id: string
+        score: number
+        metadata: PineconeMetadata
+      }[] = []
+      let neighborCount = 0
+      for (const match of prioritizedMatches) {
+        if (!match.metadata) continue
+        if (seenIds.has(match.id)) continue
+        if (!match.isOriginalMatch) {
+          if (neighborCount >= MAX_NEIGHBOR_CHUNKS) continue
+          neighborCount += 1
         }
-        const cap = captions[i]
-        if (cap) entry.captions.add(cap)
-        for (const h of headings) {
-          if (h) entry.headings.add(h)
+        seenIds.add(match.id)
+        initialChunks.push({
+          id: match.id,
+          score: match.score ?? 0,
+          metadata: match.metadata,
+        })
+        if (initialChunks.length >= MAX_CONTEXT_CHUNKS) break
+      }
+
+      // 4. Graph-enhanced reranking
+      const rerankedChunks = await rerankChunks(initialChunks, {
+        query: question,
+        documentId,
+        queryEmbedding: questionEmbedding,
+        maxChunks: isEnumerationQuery ? 60 : 30,
+        isEnumerationQuery,
+        skipGraphAugmentation: isEnumerationQuery,
+      })
+
+      // 5. For enumeration queries, fill gaps to recover missing list items
+      let finalChunks = rerankedChunks
+      if (isEnumerationQuery) {
+        finalChunks = await fillGapsForListQuery(rerankedChunks, documentId, 15)
+        finalChunks = deduplicateChunks(finalChunks)
+      }
+
+      // 6. Build enhanced context text
+      const { contextText } = await enhanceContextWithGraph(finalChunks, {
+        query: question,
+        documentId,
+        queryEmbedding: questionEmbedding,
+        expandNeighbors: isEnumerationQuery,
+        maxChunks: isEnumerationQuery ? 60 : 30,
+        maxContextTokens: isEnumerationQuery ? 9000 : 6000,
+        skipRelatedEntities: isEnumerationQuery,
+      })
+
+      // Collect image candidates from finalChunks. For each URL we accumulate
+      // ALL known captions and headings — using a Set avoids the previous bug
+      // where a later chunk carrying `undefined` caption overwrote a valid one
+      // and starved the downstream reference-matching logic.
+      const imageInfoMap: ChatGraphStateType["imageInfoMap"] = new Map()
+      const originalMatchIds = new Set(matches.map((m) => m.id))
+      for (const chunk of finalChunks) {
+        if (!chunk.metadata?.imageUrls) continue
+        const urls = chunk.metadata.imageUrls
+        const captions = chunk.metadata.imageCaptions || []
+        const headings = chunk.metadata.headings || []
+        const chunkIsOriginal = originalMatchIds.has(chunk.id)
+        for (let i = 0; i < urls.length; i++) {
+          const url = urls[i]
+          if (!url) continue
+          const entry = imageInfoMap.get(url) ?? {
+            score: 0,
+            captions: new Set<string>(),
+            headings: new Set<string>(),
+            isOriginalMatch: false,
+          }
+          const cap = captions[i]
+          if (cap) entry.captions.add(cap)
+          for (const h of headings) {
+            if (h) entry.headings.add(h)
+          }
+          entry.score = Math.max(entry.score, chunk.score)
+          entry.isOriginalMatch = entry.isOriginalMatch || chunkIsOriginal
+          imageInfoMap.set(url, entry)
         }
-        entry.score = Math.max(entry.score, chunk.score)
-        entry.isOriginalMatch = entry.isOriginalMatch || chunkIsOriginal
-        imageInfoMap.set(url, entry)
+      }
+      const topImages = Array.from(imageInfoMap.entries())
+        .sort((a, b) => b[1].score - a[1].score)
+        .slice(0, 20)
+      const imageCandidates = topImages.map(([url, info], index) => {
+        const caption = info.captions.values().next().value
+        const label = caption || `图${index + 1}`
+        return { url, info, label }
+      })
+      const candidateImageSet = new Set(imageCandidates.map(({ url }) => url))
+      const candidateLabelMap = new Map(
+        imageCandidates.map((candidate) => [candidate.url, candidate.label])
+      )
+      const localImageCatalog = buildImageReferenceCatalog(
+        finalChunks
+          .map((chunk) => chunk.metadata)
+          .filter((metadata): metadata is PineconeMetadata => !!metadata)
+      )
+      const imagesText = imageCandidates
+        .map(({ url, label }) => `- 编号: ${label} → ${url}`)
+        .join("\n")
+
+      return {
+        finalChunks,
+        contextText,
+        imagesText,
+        imageCandidates,
+        imageInfoMap,
+        candidateImageSet,
+        candidateLabelMap,
+        localImageCatalog,
       }
     }
-    const topImages = Array.from(imageInfoMap.entries())
-      .sort((a, b) => b[1].score - a[1].score)
-      .slice(0, 20)
-    const imageCandidates = topImages.map(([url, info], index) => {
-      const caption = info.captions.values().next().value
-      const label = caption || `图${index + 1}`
-      return { url, info, label }
-    })
+
+    let assembled: AssembledChatState
+    if (env.USE_LANGCHAIN_PIPELINE) {
+      assembled = await runChatGraph({ documentId, question, intent })
+    } else {
+      const [legacyResult, graphResult] = await Promise.allSettled([
+        runLegacyAssembly(),
+        runChatGraph({ documentId, question, intent }),
+      ])
+      if (legacyResult.status === "rejected") {
+        throw legacyResult.reason
+      }
+      if (graphResult.status === "fulfilled") {
+        logShadowDiff(legacyResult.value, graphResult.value, {
+          documentId,
+          intent,
+        })
+      } else {
+        console.error("[shadow] chat_graph failed:", graphResult.reason)
+      }
+      assembled = legacyResult.value
+    }
+
+    const {
+      finalChunks,
+      contextText,
+      imagesText,
+      imageCandidates,
+      imageInfoMap,
+      candidateImageSet,
+      candidateLabelMap,
+      localImageCatalog,
+    } = assembled
     const topImageUrls = imageCandidates.map(({ url }) => url)
-    const candidateImageSet = new Set(topImageUrls)
-    const candidateLabelMap = new Map(
-      imageCandidates.map((candidate) => [candidate.url, candidate.label])
-    )
-    const localImageCatalog = buildImageReferenceCatalog(
-      finalChunks
-        .map((chunk) => chunk.metadata)
-        .filter((metadata): metadata is PineconeMetadata => !!metadata)
-    )
-    const imagesText = imageCandidates
-      .map(({ url, label }) => `- 编号: ${label} → ${url}`)
-      .join("\n")
 
     const systemPrompt = `你是基于文档的AI助手。请根据提供的文档内容回答用户问题。
 
