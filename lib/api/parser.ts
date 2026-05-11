@@ -12,6 +12,7 @@ import {
   getDocument as getDoc,
   updateDocumentStatus,
   getPublicImageUrl,
+  loadDocumentFromDb,
   loadDocumentStoragePaths,
 } from "./documents"
 import {
@@ -48,6 +49,7 @@ import { runIngestPipeline } from "@/lib/langchain/pipelines/ingest"
 
 // In-memory polling guard to avoid duplicate polls per document
 const pollingDocuments = new Set<string>()
+const processingDoneDocuments = new Set<string>()
 const VISION_BUSY_PLACEHOLDER = "[图片内容因服务繁忙暂无法识别]"
 const mammothParser = mammoth as unknown as {
   convertToMarkdown(input: { buffer: Buffer }): Promise<{ value: string }>
@@ -375,55 +377,10 @@ async function pollMinerU(documentId: string, batchId: string) {
       await sleep(intervalMs)
 
       try {
-        const status = await getMinerUBatchStatus(batchId)
-        if (status.code !== 0) {
-          updateDocumentStatus(documentId, "failed", {
-            errorMessage: status.msg || "MinerU status error",
-          })
-          return
-        }
-
-        const result = pickBatchResult(status.data?.extract_result, documentId)
-        const state = result?.state
-
-        if (state && state !== "done" && state !== "failed") {
-          const mappedStatus = mapMinerUStateToStatus(state)
-          if (mappedStatus !== "failed") {
-            updateDocumentStatus(documentId, mappedStatus, {
-              errorMessage: `MinerU state: ${state} (attempt ${i + 1}/${maxAttempts})`,
-            })
-          }
-        }
-
-        if (state === "done") {
-          const zipUrl = result?.full_zip_url
-          if (!zipUrl) {
-            updateDocumentStatus(documentId, "failed", {
-              errorMessage: "MinerU finished without a ZIP download URL",
-            })
-            return
-          }
-
-          try {
-            await downloadAndProcessZip(documentId, zipUrl)
-            updateDocumentStatus(documentId, "ready", {
-              parsedPath: getStoragePath(documentId, "parsed"),
-              errorMessage: undefined,
-            })
-            return
-          } catch (err: unknown) {
-            console.error("[pollMinerU] processing error:", err)
-            updateDocumentStatus(documentId, "failed", {
-              errorMessage: getErrorMessage(err, "Parse failed"),
-            })
-            return
-          }
-        }
-
-        if (state === "failed") {
-          updateDocumentStatus(documentId, "failed", {
-            errorMessage: result?.err_msg || "MinerU processing failed",
-          })
+        const status = await advanceMinerUOnce(documentId, batchId, {
+          attemptLabel: `attempt ${i + 1}/${maxAttempts}`,
+        })
+        if (status === "ready" || status === "failed") {
           return
         }
       } catch (err: unknown) {
@@ -437,6 +394,88 @@ async function pollMinerU(documentId: string, batchId: string) {
   } finally {
     pollingDocuments.delete(documentId)
   }
+}
+
+export async function advancePdfParsingStatus(documentId: string) {
+  const doc = await loadDocumentFromDb(documentId, { forceRefresh: true })
+  if (!doc || doc.fileType !== "pdf" || doc.status !== "parsing" || !doc.mineruTaskId) {
+    return doc
+  }
+
+  await advanceMinerUOnce(documentId, doc.mineruTaskId)
+  return getDoc(documentId) ?? loadDocumentFromDb(documentId, { forceRefresh: true })
+}
+
+async function advanceMinerUOnce(
+  documentId: string,
+  batchId: string,
+  options?: { attemptLabel?: string }
+): Promise<DocumentStatus> {
+  const status = await getMinerUBatchStatus(batchId)
+  if (status.code !== 0) {
+    updateDocumentStatus(documentId, "failed", {
+      errorMessage: status.msg || "MinerU status error",
+    })
+    return "failed"
+  }
+
+  const result = pickBatchResult(status.data?.extract_result, documentId)
+  const state = result?.state
+
+  if (state && state !== "done" && state !== "failed") {
+    const mappedStatus = mapMinerUStateToStatus(state)
+    if (mappedStatus !== "failed") {
+      const suffix = options?.attemptLabel ? ` (${options.attemptLabel})` : ""
+      updateDocumentStatus(documentId, mappedStatus, {
+        errorMessage: `MinerU state: ${state}${suffix}`,
+      })
+    }
+    return mappedStatus
+  }
+
+  if (state === "done") {
+    const zipUrl = result?.full_zip_url
+    if (!zipUrl) {
+      updateDocumentStatus(documentId, "failed", {
+        errorMessage: "MinerU finished without a ZIP download URL",
+      })
+      return "failed"
+    }
+
+    if (processingDoneDocuments.has(documentId)) {
+      return "parsing"
+    }
+
+    processingDoneDocuments.add(documentId)
+    try {
+      await downloadAndProcessZip(documentId, zipUrl)
+      updateDocumentStatus(documentId, "ready", {
+        parsedPath: getStoragePath(documentId, "parsed"),
+        errorMessage: undefined,
+      })
+      return "ready"
+    } catch (err: unknown) {
+      console.error("[advanceMinerUOnce] processing error:", err)
+      updateDocumentStatus(documentId, "failed", {
+        errorMessage: getErrorMessage(err, "Parse failed"),
+      })
+      return "failed"
+    } finally {
+      processingDoneDocuments.delete(documentId)
+    }
+  }
+
+  if (state === "failed") {
+    updateDocumentStatus(documentId, "failed", {
+      errorMessage: result?.err_msg || "MinerU processing failed",
+    })
+    return "failed"
+  }
+
+  updateDocumentStatus(documentId, "parsing", {
+    errorMessage: "Waiting for MinerU processing result",
+  })
+  return "parsing"
 }
 
 function pickBatchResult(

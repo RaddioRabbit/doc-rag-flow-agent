@@ -86,9 +86,12 @@ export function getDocument(id: string): DocumentRecord | undefined {
   return undefined
 }
 
-export async function loadDocumentFromDb(id: string): Promise<DocumentRecord | undefined> {
+export async function loadDocumentFromDb(
+  id: string,
+  options?: { forceRefresh?: boolean }
+): Promise<DocumentRecord | undefined> {
   const cached = documents.get(id)
-  if (cached) return cached
+  if (cached && !options?.forceRefresh) return cached
 
   try {
     const dbDoc = await getDocumentFromDb(id)
@@ -124,22 +127,23 @@ export function updateDocumentStatus(
   updates?: Partial<Omit<DocumentRecord, "id" | "status">>
 ): DocumentRecord | undefined {
   const doc = documents.get(id)
-  if (!doc) return undefined
-  doc.status = status
-  doc.updatedAt = new Date()
-  if (updates) {
-    Object.assign(doc, updates)
+  if (doc) {
+    doc.status = status
+    doc.updatedAt = new Date()
+    if (updates) {
+      Object.assign(doc, updates)
+    }
+    documents.set(id, doc)
   }
-  documents.set(id, doc)
 
   // Async write to Supabase
   const dbUpdates: Record<string, unknown> = { status }
-  if (updates?.fileName !== undefined) dbUpdates.filename = updates.fileName
-  if (updates?.fileType !== undefined) dbUpdates.file_type = updates.fileType
-  if (updates?.errorMessage !== undefined) dbUpdates.error_message = updates.errorMessage
-  if (updates?.storagePath !== undefined) dbUpdates.storage_path = updates.storagePath
-  if (updates?.parsedPath !== undefined) dbUpdates.parsed_path = updates.parsedPath
-  if (updates?.mineruTaskId !== undefined) dbUpdates.mineru_task_id = updates.mineruTaskId
+  if (updates && "fileName" in updates) dbUpdates.filename = updates.fileName ?? null
+  if (updates && "fileType" in updates) dbUpdates.file_type = updates.fileType ?? null
+  if (updates && "errorMessage" in updates) dbUpdates.error_message = updates.errorMessage ?? null
+  if (updates && "storagePath" in updates) dbUpdates.storage_path = updates.storagePath ?? null
+  if (updates && "parsedPath" in updates) dbUpdates.parsed_path = updates.parsedPath ?? null
+  if (updates && "mineruTaskId" in updates) dbUpdates.mineru_task_id = updates.mineruTaskId ?? null
   if (status === "ready") dbUpdates.parsed_at = new Date().toISOString()
 
   updateDocumentInDb(id, dbUpdates).catch((err) => {

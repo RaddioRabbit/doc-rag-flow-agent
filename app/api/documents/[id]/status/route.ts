@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { loadDocumentFromDb } from "@/lib/api/documents"
+import { advancePdfParsingStatus } from "@/lib/api/parser"
 import { getUser, unauthorizedResponse } from "@/lib/auth/server"
 import { getDocumentById } from "@/lib/supabase/repositories/documentRepository"
 
@@ -9,7 +10,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!user) return unauthorizedResponse()
 
     const { id } = await params
-    const doc = await loadDocumentFromDb(id)
+    let doc = await loadDocumentFromDb(id, { forceRefresh: true })
     if (!doc) {
       return NextResponse.json({ success: false, error: "Document not found" }, { status: 404 })
     }
@@ -17,6 +18,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     const dbDoc = await getDocumentById(id)
     if (dbDoc?.user_id && dbDoc.user_id !== user.id) {
       return NextResponse.json({ success: false, error: "Forbidden" }, { status: 403 })
+    }
+
+    if (doc.fileType === "pdf" && doc.status === "parsing" && doc.mineruTaskId) {
+      doc = (await advancePdfParsingStatus(id)) ?? doc
     }
 
     let progress = 0
@@ -35,10 +40,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       storagePath: doc.storagePath || null,
       parsedPath: doc.parsedPath || null,
     })
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[status] error:", err)
+    const message = err instanceof Error ? err.message : "Internal server error"
     return NextResponse.json(
-      { success: false, error: err?.message || "Internal server error" },
+      { success: false, error: message },
       { status: 500 }
     )
   }
